@@ -4,6 +4,18 @@
 <head th:replace="~{layout :: head(${post.title})}"></head>
 <body>
 <div th:replace="~{header :: header}"></div>
+
+<style>
+  .reaction-btn{border-radius:24px;padding:6px 16px;font-size:14px;font-weight:500;cursor:pointer;border:2px solid;background:transparent;transition:all 0.15s ease}
+  .reaction-btn:hover{opacity:0.85;transform:scale(1.04)}
+  .reaction-count{background:rgba(0,0,0,0.1);border-radius:12px;padding:1px 8px;font-size:12px;margin-left:4px}
+  .reaction-guest{border-radius:24px;padding:6px 16px;font-size:14px;font-weight:500;border:2px solid;background:transparent;opacity:0.5;cursor:default;display:inline-block}
+  .dislike-message{background:#fff3cd;border:1px solid #ffc107;border-radius:8px;padding:10px 16px;font-size:13px;color:#856404;margin-bottom:1rem;display:flex;align-items:center;gap:8px}
+  .firework{position:fixed;pointer-events:none;z-index:9999}
+  @keyframes fly{0%{transform:translate(0,0) scale(1);opacity:1}100%{transform:translate(var(--tx),var(--ty)) scale(0);opacity:0}}
+  .spark{position:absolute;width:8px;height:8px;border-radius:50%;animation:fly 0.9s ease-out forwards}
+</style>
+
 <div class="container mt-4">
     <nav aria-label="breadcrumb">
         <ol class="breadcrumb">
@@ -14,32 +26,385 @@
     <p class="text-muted">
         Posted by <strong th:text="${post.user.username}">author</strong>
         &mdash; <span th:text="${post.timeString}">time</span>
+        <span th:if="${isLoggedIn and (currentUser == post.user.username or isAdmin)}" class="ml-2">
+            <a th:if="${currentUser == post.user.username}"
+               th:href="@{/editpost(postId=${post.id})}"
+               class="btn btn-xs btn-outline-secondary btn-sm">Edit</a>
+            <button class="btn btn-xs btn-outline-danger btn-sm"
+                    onclick="confirmDelete('delete-post-form')">Delete</button>
+            <form th:id="'delete-post-form'" th:action="@{/action_delete_post}" method="post" class="d-none">
+                <input type="hidden" name="postId" th:value="${post.id}" />
+            </form>
+        </span>
     </p>
     <div class="card mb-4">
-        <div class="card-body" th:text="${post.content}">Content here</div>
+        <div class="card-body" th:utext="${postContent}">Content here</div>
     </div>
+
+    <!-- ── REACTIONS — nishat ────────────────────────────── -->
+    <div class="dislike-message" th:if="${userReaction == 'DISLIKE'}">
+        &#128529; You marked this as <strong>I don't like this</strong> — your feedback has been noted.
+    </div>
+    <div sec:authorize="isAuthenticated()" class="mb-4 d-flex flex-wrap" style="gap:8px;">
+        <form th:action="@{/action_react}" method="post" class="d-inline">
+            <input type="hidden" name="postId" th:value="${post.id}"/>
+            <input type="hidden" name="type" value="LIKE"/>
+            <button type="submit" class="reaction-btn"
+                th:style="${userReaction == 'LIKE'} ? 'border-color:#28a745;background:#28a745;color:white;' : 'border-color:#28a745;color:#28a745;'">
+                &#128077; Like <span class="reaction-count" th:text="${likeCount}">0</span>
+            </button>
+        </form>
+        <form th:action="@{/action_react}" method="post" class="d-inline">
+            <input type="hidden" name="postId" th:value="${post.id}"/>
+            <input type="hidden" name="type" value="DISLIKE"/>
+            <button type="submit" class="reaction-btn"
+                th:style="${userReaction == 'DISLIKE'} ? 'border-color:#dc3545;background:#dc3545;color:white;' : 'border-color:#dc3545;color:#dc3545;'">
+                &#128529; I don't like this <span class="reaction-count" th:text="${dislikeCount}">0</span>
+            </button>
+        </form>
+        <form th:action="@{/action_react}" method="post" class="d-inline">
+            <input type="hidden" name="postId" th:value="${post.id}"/>
+            <input type="hidden" name="type" value="FIRE"/>
+            <button type="submit" class="reaction-btn"
+                th:style="${userReaction == 'FIRE'} ? 'border-color:#fd7e14;background:#fd7e14;color:white;' : 'border-color:#fd7e14;color:#fd7e14;'">
+                &#128293; Fire <span class="reaction-count" th:text="${fireCount}">0</span>
+            </button>
+        </form>
+        <form th:action="@{/action_react}" method="post" class="d-inline">
+            <input type="hidden" name="postId" th:value="${post.id}"/>
+            <input type="hidden" name="type" value="FUNNY"/>
+            <button type="submit" class="reaction-btn"
+                th:style="${userReaction == 'FUNNY'} ? 'border-color:#6f42c1;background:#6f42c1;color:white;' : 'border-color:#6f42c1;color:#6f42c1;'">
+                &#128514; Funny <span class="reaction-count" th:text="${funnyCount}">0</span>
+            </button>
+        </form>
+        <form th:action="@{/action_react}" method="post" class="d-inline">
+            <input type="hidden" name="postId" th:value="${post.id}"/>
+            <input type="hidden" name="type" value="SAD"/>
+            <button type="submit" class="reaction-btn"
+                th:style="${userReaction == 'SAD'} ? 'border-color:#17a2b8;background:#17a2b8;color:white;' : 'border-color:#17a2b8;color:#17a2b8;'">
+                &#128546; Sad <span class="reaction-count" th:text="${sadCount}">0</span>
+            </button>
+        </form>
+        <form th:action="@{/action_react}" method="post" class="d-inline" id="celebrateForm">
+            <input type="hidden" name="postId" th:value="${post.id}"/>
+            <input type="hidden" name="type" value="CELEBRATE"/>
+            <button type="button" class="reaction-btn"
+                th:style="${userReaction == 'CELEBRATE'} ? 'border-color:#e83e8c;background:#e83e8c;color:white;' : 'border-color:#e83e8c;color:#e83e8c;'"
+                onclick="launchFireworks(this)">
+                &#127881; Celebrate <span class="reaction-count" th:text="${celebrateCount}">0</span>
+            </button>
+        </form>
+    </div>
+    <div sec:authorize="!isAuthenticated()" class="mb-4 d-flex flex-wrap" style="gap:8px;">
+        <span class="reaction-guest" style="border-color:#28a745;color:#28a745;">&#128077; Like <span class="reaction-count" th:text="${likeCount}">0</span></span>
+        <span class="reaction-guest" style="border-color:#dc3545;color:#dc3545;">&#128529; I don't like this <span class="reaction-count" th:text="${dislikeCount}">0</span></span>
+        <span class="reaction-guest" style="border-color:#fd7e14;color:#fd7e14;">&#128293; Fire <span class="reaction-count" th:text="${fireCount}">0</span></span>
+        <span class="reaction-guest" style="border-color:#6f42c1;color:#6f42c1;">&#128514; Funny <span class="reaction-count" th:text="${funnyCount}">0</span></span>
+        <span class="reaction-guest" style="border-color:#17a2b8;color:#17a2b8;">&#128546; Sad <span class="reaction-count" th:text="${sadCount}">0</span></span>
+        <span class="reaction-guest" style="border-color:#e83e8c;color:#e83e8c;">&#127881; Celebrate <span class="reaction-count" th:text="${celebrateCount}">0</span></span>
+    </div>
+    <!-- ── END REACTIONS ─────────────────────────────────── -->
+
+    <!-- Media Embeds -->
+    <div th:if="${not #lists.isEmpty(embeds)}" class="mb-4">
+        <h5>Media</h5>
+        <div th:each="embed : ${embeds}" class="mb-3">
+            <div th:if="${embed.image}">
+                <img th:src="${embed.url}" class="img-fluid" alt="embedded image" />
+            </div>
+            <div th:if="${embed.video}">
+                <video th:src="${embed.url}" controls class="img-fluid"></video>
+            </div>
+            <p th:if="${embed.caption != null and !embed.caption.isBlank()}"
+               class="text-muted small" th:text="${embed.caption}"></p>
+            <form th:action="@{/action_delete_embed}" method="post"
+                  th:if="${isLoggedIn and (currentUser == post.user.username or #authentication.principal.admin)}">
+                <input type="hidden" name="embedId" th:value="${embed.id}" />
+                <input type="hidden" name="post" th:value="${post.id}" />
+                <button type="submit" class="btn btn-sm btn-danger">Remove</button>
+            </form>
+        </div>
+    </div>
+    <!-- Add Media Form -->
+    <div th:if="${isLoggedIn}" class="mb-4">
+        <h5>Add Media</h5>
+        <p th:if="${embedError}" class="text-danger" th:text="${embedError}"></p>
+        <p th:if="${embedSuccess}" class="text-success" th:text="${embedSuccess}"></p>
+        <form th:action="@{/action_add_embed}" method="post">
+            <input type="hidden" name="post" th:value="${post.id}" />
+            <div class="form-group mb-2">
+                <input type="url" name="url" class="form-control"
+                       placeholder="https://example.com/image.jpg" required />
+            </div>
+            <div class="form-group mb-2">
+                <input type="text" name="caption" class="form-control"
+                       placeholder="Caption (optional, max 300 chars)" />
+            </div>
+            <button type="submit" class="btn btn-secondary">Add Media</button>
+        </form>
+    </div>
+
     <h5>Comments (<span th:text="${#lists.size(comments)}">0</span>)</h5>
-    <div th:each="comment : ${comments}" class="comment-block">
-        <p th:text="${comment.content}">Comment content</p>
+    <div th:each="comment : ${comments}" class="comment-block border-bottom pb-2 mb-2">
+
+        <!-- Rendered comment (shown by default) -->
+        <div th:id="'comment-view-' + ${comment.id}">
+            <p th:utext="${commentContents[comment.id] != null ? commentContents[comment.id] : comment.content}">Comment content</p>
+        </div>
+
+        <!-- Inline edit form (hidden by default) -->
+        <div th:id="'comment-edit-' + ${comment.id}" class="d-none"
+             th:if="${isLoggedIn and currentUser == comment.user.username}">
+            <form th:action="@{/action_edit_comment}" method="post">
+                <input type="hidden" name="commentId" th:value="${comment.id}" />
+                <input type="hidden" name="postId" th:value="${post.id}" />
+                <div class="mb-1 d-flex flex-wrap align-items-center" style="gap:4px;">
+                    <div class="btn-group">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" title="Bold"
+                                th:onclick="'insertMd(\'edit-comment-' + ${comment.id} + '\',\'**\',\'**\',\'bold text\')'"><b>B</b></button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" title="Italic"
+                                th:onclick="'insertMd(\'edit-comment-' + ${comment.id} + '\',\'_\',\'_\',\'italic text\')'"><em>I</em></button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" title="Underline"
+                                th:onclick="'insertMd(\'edit-comment-' + ${comment.id} + '\',\'<u>\',\'</u>\',\'underlined text\')'"><u>U</u></button>
+                    </div>
+                    <select class="form-control form-control-sm" style="width:auto" title="Font Size"
+                            th:onchange="'applySpan(\'edit-comment-' + ${comment.id} + '\',\'font-size\',this.value);this.selectedIndex=0;'">
+                        <option value="">Size</option>
+                        <option value="0.75em" style="font-size:0.75em">Small</option>
+                        <option value="1em"    style="font-size:1em">Normal</option>
+                        <option value="1.4em"  style="font-size:1.4em">Large</option>
+                        <option value="1.8em"  style="font-size:1.8em">Huge</option>
+                    </select>
+                    <select class="form-control form-control-sm" style="width:auto" title="Font Style"
+                            th:onchange="'applySpan(\'edit-comment-' + ${comment.id} + '\',\'font-family\',this.value);this.selectedIndex=0;'">
+                        <option value="">Font</option>
+                        <option value="sans-serif" style="font-family:sans-serif">Sans-serif</option>
+                        <option value="serif"      style="font-family:serif">Serif</option>
+                        <option value="monospace"  style="font-family:monospace">Monospace</option>
+                        <option value="cursive"    style="font-family:cursive">Cursive</option>
+                    </select>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" title="Upload files"
+                            th:onclick="'triggerUpload(\'edit-comment-' + ${comment.id} + '\',\'files\')'">&#128206; Files</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" title="Upload from folder"
+                            th:onclick="'triggerUpload(\'edit-comment-' + ${comment.id} + '\',\'folder\')'">&#128193; Folder</button>
+                </div>
+                <textarea th:id="'edit-comment-' + ${comment.id}" name="content" class="form-control mb-1" rows="3"
+                          th:text="${comment.content}" required></textarea>
+                <button type="submit" class="btn btn-sm btn-primary">Save</button>
+                <button type="button" class="btn btn-sm btn-secondary ml-1"
+                        th:onclick="'toggleEdit(' + ${comment.id} + ')'">Cancel</button>
+            </form>
+        </div>
+
         <small class="text-muted">
             by <strong th:text="${comment.user.username}">author</strong>
             &mdash; <span th:text="${comment.timeString}">time</span>
+            <span th:if="${isLoggedIn and (currentUser == comment.user.username or isAdmin)}" class="ml-2">
+                <button th:if="${currentUser == comment.user.username}"
+                        class="btn btn-xs btn-outline-secondary btn-sm"
+                        th:onclick="'toggleEdit(' + ${comment.id} + ')'">Edit</button>
+                <button class="btn btn-xs btn-outline-danger btn-sm"
+                        th:onclick="'confirmDelete(\'delete-comment-' + ${comment.id} + '\')'">Delete</button>
+                <form th:id="'delete-comment-' + ${comment.id}"
+                      th:action="@{/action_delete_comment}" method="post" class="d-none">
+                    <input type="hidden" name="commentId" th:value="${comment.id}" />
+                    <input type="hidden" name="postId" th:value="${post.id}" />
+                </form>
+            </span>
         </small>
     </div>
     <div th:if="${comments.isEmpty()}" class="text-muted">No comments yet.</div>
-    <div sec:authorize="isAuthenticated()" class="mt-4">
+    <div th:if="${isLoggedIn}" class="mt-4">
         <h5>Add a Comment</h5>
+        <input type="file" id="upload-input" class="d-none" multiple
+               accept="image/*,video/*"/>
+        <input type="file" id="upload-folder-input" class="d-none" multiple webkitdirectory/>
         <form th:action="@{/action_comment(post=${post.id})}" method="post">
             <div class="form-group">
-                <textarea name="content" class="form-control" rows="4" required
+                <div class="mb-1 d-flex flex-wrap align-items-center" style="gap:4px;">
+                    <div class="btn-group">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" title="Bold"
+                                onclick="insertMd('new-comment','**','**','bold text')"><b>B</b></button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" title="Italic"
+                                onclick="insertMd('new-comment','_','_','italic text')"><em>I</em></button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" title="Underline"
+                                onclick="insertMd('new-comment','<u>','</u>','underlined text')"><u>U</u></button>
+                    </div>
+                    <select class="form-control form-control-sm" style="width:auto" title="Font Size"
+                            onchange="applySpan('new-comment','font-size',this.value);this.selectedIndex=0;">
+                        <option value="">Size</option>
+                        <option value="0.75em" style="font-size:0.75em">Small</option>
+                        <option value="1em"    style="font-size:1em">Normal</option>
+                        <option value="1.4em"  style="font-size:1.4em">Large</option>
+                        <option value="1.8em"  style="font-size:1.8em">Huge</option>
+                    </select>
+                    <select class="form-control form-control-sm" style="width:auto" title="Font Style"
+                            onchange="applySpan('new-comment','font-family',this.value);this.selectedIndex=0;">
+                        <option value="">Font</option>
+                        <option value="sans-serif" style="font-family:sans-serif">Sans-serif</option>
+                        <option value="serif"      style="font-family:serif">Serif</option>
+                        <option value="monospace"  style="font-family:monospace">Monospace</option>
+                        <option value="cursive"    style="font-family:cursive">Cursive</option>
+                    </select>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" title="Upload files"
+                            onclick="triggerUpload('new-comment','files')">&#128206; Files</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" title="Upload from folder"
+                            onclick="triggerUpload('new-comment','folder')">&#128193; Folder</button>
+                </div>
+                <textarea id="new-comment" name="content" class="form-control mt-1" rows="4" required
                           placeholder="Write your comment here..."></textarea>
+                <small class="form-text text-muted mt-1">
+                    Markdown supported: <code>**bold**</code>, <code>_italic_</code>,
+                    <code>`code`</code>, <code># Heading</code>, <code>- list item</code>
+                </small>
             </div>
             <button type="submit" class="btn btn-primary">Submit Comment</button>
         </form>
     </div>
-    <div sec:authorize="!isAuthenticated()" class="mt-4 text-muted">
+    <div th:if="${!isLoggedIn}" class="mt-4 text-muted">
         <a th:href="@{/loginform}">Login</a> to post a comment.
     </div>
 </div>
+
+<!-- Delete confirmation modal -->
+<div class="modal fade" id="deleteModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Confirm Deletion</h5>
+                <button type="button" class="close" data-dismiss="modal">
+                    <span>&times;</span>
+                </button>
+            </div>
+            <div class="modal-body">
+                Are you sure you want to delete?
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-danger" id="confirmDeleteBtn">Yes, I want to delete.</button>
+                <button type="button" class="btn btn-secondary" data-dismiss="modal">No, go back.</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+  function insertMd(taId, before, after, placeholder) {
+      const ta = document.getElementById(taId);
+      const start = ta.selectionStart, end = ta.selectionEnd;
+      const selected = ta.value.substring(start, end);
+      const insertion = before + (selected || placeholder) + after;
+      ta.value = ta.value.substring(0, start) + insertion + ta.value.substring(end);
+      ta.focus();
+      ta.selectionStart = start + before.length;
+      ta.selectionEnd   = start + before.length + (selected || placeholder).length;
+  }
+  function applySpan(taId, property, value) {
+      if (!value) return;
+      const ta = document.getElementById(taId);
+      const start = ta.selectionStart, end = ta.selectionEnd;
+      const selected = ta.value.substring(start, end) || 'text';
+      const tag = '<span style="' + property + ':' + value + '">' + selected + '</span>';
+      ta.value = ta.value.substring(0, start) + tag + ta.value.substring(end);
+      ta.focus();
+  }
+
+  const csrf    = document.querySelector('meta[name="_csrf"]')?.content;
+  const csrfHdr = document.querySelector('meta[name="_csrf_header"]')?.content;
+
+  function insertAtCursor(taId, text) {
+      const ta = document.getElementById(taId);
+      const pos = ta.selectionStart;
+      ta.value = ta.value.substring(0, pos) + text + ta.value.substring(pos);
+      ta.focus();
+  }
+  function sendUpload(taId, file) {
+      const fd = new FormData();
+      fd.append('file', file);
+      const headers = {};
+      if (csrf && csrfHdr) headers[csrfHdr] = csrf;
+      fetch('/upload', { method: 'POST', body: fd, headers })
+          .then(r => r.json())
+          .then(data => {
+              if (data.error) { alert(data.error); return; }
+              const markup = data.type === 'video'
+                  ? '<video controls src="' + data.url + '"></video>\n'
+                  : '![](' + data.url + ')\n';
+              insertAtCursor(taId, markup);
+          })
+          .catch(() => alert('Upload failed.'));
+  }
+  function triggerUpload(taId, mode) {
+      const input = document.getElementById(
+          mode === 'folder' ? 'upload-folder-input' : 'upload-input');
+      input.onchange = () => {
+          Array.from(input.files).forEach(f => sendUpload(taId, f));
+          input.value = '';
+      };
+      input.click();
+  }
+  document.addEventListener('DOMContentLoaded', () => {
+      document.querySelectorAll('textarea').forEach(ta => {
+          ta.addEventListener('paste', e => {
+              const items = e.clipboardData?.items;
+              if (!items) return;
+              for (const item of items) {
+                  if (item.kind === 'file' && (item.type.startsWith('image/') || item.type.startsWith('video/'))) {
+                      e.preventDefault();
+                      sendUpload(ta.id, item.getAsFile());
+                      break;
+                  }
+              }
+          });
+      });
+  });
+
+  let pendingDeleteFormId = null;
+
+  function confirmDelete(formId) {
+      pendingDeleteFormId = formId;
+      $('#deleteModal').modal('show');
+  }
+
+  document.getElementById('confirmDeleteBtn').addEventListener('click', function () {
+      if (pendingDeleteFormId) {
+          document.getElementById(pendingDeleteFormId).submit();
+      }
+  });
+
+  function toggleEdit(commentId) {
+      const view = document.getElementById('comment-view-' + commentId);
+      const edit = document.getElementById('comment-edit-' + commentId);
+      if (view) view.classList.toggle('d-none');
+      if (edit) edit.classList.toggle('d-none');
+  }
+
+  const COLORS=['#e83e8c','#fd7e14','#28a745','#17a2b8','#6f42c1','#ffc107','#dc3545'];
+  function spawnBurst(cx,cy){
+    for(let i=0;i<24;i++){
+      const w=document.createElement('div');
+      w.className='firework';w.style.left=cx+'px';w.style.top=cy+'px';
+      const angle=(i/24)*2*Math.PI,dist=60+Math.random()*110;
+      const s=document.createElement('div');s.className='spark';
+      s.style.setProperty('--tx',(Math.cos(angle)*dist)+'px');
+      s.style.setProperty('--ty',(Math.sin(angle)*dist)+'px');
+      s.style.background=COLORS[Math.floor(Math.random()*COLORS.length)];
+      s.style.animationDelay=(Math.random()*0.2)+'s';
+      w.appendChild(s);document.body.appendChild(w);
+      setTimeout(()=>w.remove(),1200);
+    }
+  }
+  function launchFireworks(btn){
+    const r=btn.getBoundingClientRect();
+    spawnBurst(r.left+r.width/2,r.top+r.height/2);
+    setTimeout(()=>document.getElementById('celebrateForm').submit(),700);
+  }
+  window.addEventListener('DOMContentLoaded',()=>{
+    const p=new URLSearchParams(window.location.search);
+    if(p.get('reacted')==='CELEBRATE'){
+      for(let b=0;b<3;b++)setTimeout(()=>spawnBurst(Math.random()*window.innerWidth,Math.random()*(window.innerHeight*0.5)),b*350);
+    }
+  });
+</script>
 </body>
 </html>

@@ -1,19 +1,34 @@
 package com.zipcode.stardust.controller;
 
-import com.zipcode.stardust.model.*;
-import com.zipcode.stardust.repository.*;
-import com.zipcode.stardust.service.ForumService;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseBody;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
+import com.zipcode.stardust.model.Comment;
+import com.zipcode.stardust.model.Post;
+import com.zipcode.stardust.model.Reaction;
+import com.zipcode.stardust.model.Subforum;
+import com.zipcode.stardust.model.User;
+import com.zipcode.stardust.repository.CommentRepository;
+import com.zipcode.stardust.repository.MediaEmbedRepository;
+import com.zipcode.stardust.repository.PostRepository;
+import com.zipcode.stardust.repository.SubforumRepository;
+import com.zipcode.stardust.repository.UserRepository;
+import com.zipcode.stardust.service.CommonAttributesHelper;
+import com.zipcode.stardust.service.ForumService;
 
 @Controller
 public class ForumController {
@@ -24,30 +39,15 @@ public class ForumController {
     @Autowired private UserRepository userRepository;
     @Autowired private PasswordEncoder passwordEncoder;
     @Autowired private ForumService forumService;
-
-    @Value("${site.name:Schooner}")
-    private String siteName;
-
-    @Value("${site.description:a schooner forum}")
-    private String siteDescription;
+    @Autowired private MediaEmbedRepository mediaEmbedRepository;
+    @Autowired private CommonAttributesHelper helper;
 
     private User getCurrentUser(Authentication auth) {
-        if (auth == null || !auth.isAuthenticated() ||
-                "anonymousUser".equals(auth.getPrincipal())) {
-            return null;
-        }
-        return (User) auth.getPrincipal();
+        return helper.getCurrentUser(auth);
     }
 
     private void addCommonAttributes(Model model, Authentication auth) {
-        model.addAttribute("siteName", siteName);
-        model.addAttribute("siteDescription", siteDescription);
-        if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
-            model.addAttribute("currentUser", auth.getName());
-            model.addAttribute("isLoggedIn", true);
-        } else {
-            model.addAttribute("isLoggedIn", false);
-        }
+        helper.addCommonAttributes(model, auth);
     }
 
     @GetMapping("/")
@@ -59,7 +59,7 @@ public class ForumController {
     }
 
     @GetMapping("/subforum")
-    public String subforum(@RequestParam Long sub, Model model, Authentication auth) {
+    public String subforum(@RequestParam long sub, Model model, Authentication auth) {
         addCommonAttributes(model, auth);
         Optional<Subforum> opt = subforumRepository.findById(sub);
         if (opt.isEmpty()) return "redirect:/";
@@ -119,7 +119,7 @@ public class ForumController {
     }
 
     @GetMapping("/addpost")
-    public String addPostForm(@RequestParam Long sub, Model model, Authentication auth) {
+    public String addPostForm(@RequestParam long sub, Model model, Authentication auth) {
         addCommonAttributes(model, auth);
         Optional<Subforum> opt = subforumRepository.findById(sub);
         if (opt.isEmpty()) return "redirect:/";
@@ -129,7 +129,7 @@ public class ForumController {
     }
 
     @PostMapping("/action_post")
-    public String createPost(@RequestParam Long sub,
+    public String createPost(@RequestParam long sub,
                               @RequestParam String title,
                               @RequestParam String content,
                               Model model, Authentication auth) {
@@ -163,22 +163,47 @@ public class ForumController {
     }
 
     @GetMapping("/viewpost")
-    public String viewPost(@RequestParam Long post, Model model, Authentication auth) {
+    public String viewPost(@RequestParam long post, Model model, Authentication auth) {
         addCommonAttributes(model, auth);
         Optional<Post> opt = postRepository.findById(post);
         if (opt.isEmpty()) return "redirect:/";
         Post p = opt.get();
         List<Comment> comments = commentRepository.findByPostOrderByPostdateAsc(p);
         String breadcrumb = forumService.generateLinkPath(p.getSubforum().getId());
+        Map<Long, String> commentContents = new LinkedHashMap<>();
+        for (Comment c : comments) {
+            commentContents.put(c.getId(), forumService.renderMarkdown(c.getContent()));
+        }
         model.addAttribute("post", p);
+        model.addAttribute("postContent", forumService.renderMarkdown(p.getContent()));
         model.addAttribute("comments", comments);
+        model.addAttribute("commentContents", commentContents);
+        model.addAttribute("embeds", mediaEmbedRepository.findByPostOrderByIdAsc(p));
         model.addAttribute("breadcrumb", breadcrumb);
         model.addAttribute("errors", new ArrayList<>());
+
+        // all reaction counts
+        model.addAttribute("likeCount",      forumService.getLikeCount(p));
+        model.addAttribute("dislikeCount",   forumService.getDislikeCount(p));
+        model.addAttribute("fireCount",      forumService.getFireCount(p));
+        model.addAttribute("funnyCount",     forumService.getFunnyCount(p));
+        model.addAttribute("sadCount",       forumService.getSadCount(p));
+        model.addAttribute("celebrateCount", forumService.getCelebrateCount(p));
+
+        // current user's reaction
+        User currentUser = getCurrentUser(auth);
+        if (currentUser != null) {
+            Reaction userReaction = forumService.getUserReaction(currentUser, p);
+            model.addAttribute("userReaction", userReaction != null ? userReaction.getType() : "");
+        } else {
+            model.addAttribute("userReaction", "");
+        }
+
         return "viewpost";
     }
 
     @PostMapping("/action_comment")
-    public String addComment(@RequestParam Long post,
+    public String addComment(@RequestParam long post,
                               @RequestParam String content,
                               Authentication auth) {
         if (auth == null || !auth.isAuthenticated()) {
@@ -193,7 +218,146 @@ public class ForumController {
     }
 
     @GetMapping("/action_comment")
-    public String addCommentGet(@RequestParam Long post) {
+    public String addCommentGet(@RequestParam long post) {
         return "redirect:/viewpost?post=" + post;
+    }
+
+    @PostMapping("/action_preview")
+    @ResponseBody
+    public String preview(@RequestBody String raw) {
+        return forumService.renderMarkdown(raw);
+    }
+
+    @GetMapping("/settings")
+    public String settingsPage(Model model, Authentication auth) {
+        User user = getCurrentUser(auth);
+        if (user == null) return "redirect:/loginform";
+        addCommonAttributes(model, auth);
+        model.addAttribute("profile", forumService.getUserProfile(user));
+        model.addAttribute("errors", new ArrayList<>());
+        model.addAttribute("success", "");
+        return "settings";
+    }
+
+    @PostMapping("/action_update_bio")
+    public String updateBio(@RequestParam String bio, Authentication auth) {
+        User user = getCurrentUser(auth);
+        if (user == null) return "redirect:/loginform";
+        forumService.updateBio(user, bio);
+        return "redirect:/settings?saved=bio";
+    }
+
+    @PostMapping("/action_update_email")
+    public String updateEmail(@RequestParam String email, Authentication auth,
+                               org.springframework.web.servlet.mvc.support.RedirectAttributes ra) {
+        User user = getCurrentUser(auth);
+        if (user == null) return "redirect:/loginform";
+        if (!forumService.updateEmail(user, email)) {
+            ra.addFlashAttribute("emailError", "Email is already in use or invalid.");
+        } else {
+            ra.addFlashAttribute("success", "Email updated.");
+        }
+        return "redirect:/settings";
+    }
+
+    @PostMapping("/action_update_password")
+    public String updatePassword(@RequestParam String currentPassword,
+                                  @RequestParam String newPassword,
+                                  Authentication auth,
+                                  org.springframework.web.servlet.mvc.support.RedirectAttributes ra) {
+        User user = getCurrentUser(auth);
+        if (user == null) return "redirect:/loginform";
+        if (!forumService.updatePassword(user, currentPassword, newPassword, passwordEncoder)) {
+            ra.addFlashAttribute("passwordError", "Current password is wrong or new password is invalid (6-40 chars, alphanumeric + !@#%&).");
+        } else {
+            ra.addFlashAttribute("success", "Password updated.");
+        }
+        return "redirect:/settings";
+    }
+
+    @PostMapping("/action_react")
+    public String reactToPost(@RequestParam long postId,
+                               @RequestParam String type,
+                               Authentication auth) {
+        if (auth == null || !auth.isAuthenticated()) {
+            return "redirect:/loginform";
+        }
+        Optional<Post> opt = postRepository.findById(postId);
+        if (opt.isEmpty()) return "redirect:/";
+
+        User user = getCurrentUser(auth);
+        forumService.reactToPost(user, opt.get(), type);
+
+        return "redirect:/viewpost?post=" + postId + "&reacted=" + type;
+    }
+
+    // ── Delete post ───────────────────────────────────────────────
+    @PostMapping("/action_delete_post")
+    public String deletePost(@RequestParam long postId, Authentication auth) {
+        User user = getCurrentUser(auth);
+        if (user == null) return "redirect:/loginform";
+        Optional<Post> opt = postRepository.findById(postId);
+        if (opt.isEmpty()) return "redirect:/";
+        Post post = opt.get();
+        boolean isOwner = post.getUser().getUsername().equals(user.getUsername());
+        if (!isOwner && !user.isAdmin()) return "redirect:/viewpost?post=" + postId;
+        long subId = post.getSubforum().getId();
+        forumService.moderatePost(postId);
+        return "redirect:/subforum?sub=" + subId;
+    }
+
+    // ── Delete comment ────────────────────────────────────────────
+    @PostMapping("/action_delete_comment")
+    public String deleteComment(@RequestParam long commentId,
+                                 @RequestParam long postId,
+                                 Authentication auth) {
+        User user = getCurrentUser(auth);
+        if (user == null) return "redirect:/loginform";
+        Optional<Comment> opt = commentRepository.findById(commentId);
+        if (opt.isEmpty()) return "redirect:/viewpost?post=" + postId;
+        Comment comment = opt.get();
+        boolean isOwner = comment.getUser().getUsername().equals(user.getUsername());
+        if (!isOwner && !user.isAdmin()) return "redirect:/viewpost?post=" + postId;
+        forumService.moderateComment(commentId);
+        return "redirect:/viewpost?post=" + postId;
+    }
+
+    // ── Edit post form ────────────────────────────────────────────
+    @GetMapping("/editpost")
+    public String editPostForm(@RequestParam long postId, Model model, Authentication auth) {
+        User user = getCurrentUser(auth);
+        if (user == null) return "redirect:/loginform";
+        Optional<Post> opt = postRepository.findById(postId);
+        if (opt.isEmpty()) return "redirect:/";
+        Post post = opt.get();
+        if (!post.getUser().getUsername().equals(user.getUsername())) return "redirect:/viewpost?post=" + postId;
+        addCommonAttributes(model, auth);
+        model.addAttribute("post", post);
+        return "editpost";
+    }
+
+    // ── Save edited post ──────────────────────────────────────────
+    @PostMapping("/action_edit_post")
+    public String saveEditPost(@RequestParam long postId,
+                                @RequestParam String title,
+                                @RequestParam String content,
+                                Authentication auth) {
+        User user = getCurrentUser(auth);
+        if (user == null) return "redirect:/loginform";
+        forumService.editPost(postId, title, content, user);
+        return "redirect:/viewpost?post=" + postId;
+    }
+
+    // ── Save edited comment ───────────────────────────────────────
+    @PostMapping("/action_edit_comment")
+    public String saveEditComment(@RequestParam long commentId,
+                                   @RequestParam long postId,
+                                   @RequestParam String content,
+                                   Authentication auth) {
+        User user = getCurrentUser(auth);
+        if (user == null) return "redirect:/loginform";
+        boolean saved = forumService.editComment(commentId, content, user);
+        if (!saved) return "redirect:/viewpost?post=" + postId + "&editError=1";
+        return "redirect:/viewpost?post=" + postId;
     }
 }
